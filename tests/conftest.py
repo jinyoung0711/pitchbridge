@@ -32,3 +32,9 @@ def conn(test_db):
     with connect(test_db) as conn:
         conn.execute("TRUNCATE ops.ingest_batch, core.dim_game, core.dim_player RESTART IDENTITY CASCADE")
         yield conn
+
+
+@pytest.fixture
+def raw_dir():
+    """이미 받은 원본을 다시 받지 않도록 프로젝트의 보관 폴더를 쓴다."""
+    return ROOT / "data" / "raw"

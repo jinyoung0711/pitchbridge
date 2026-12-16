@@ -569,7 +569,7 @@ INSERT INTO core.pitch_type_map (source, raw_code, std_code) VALUES
 ### 3일차 12/19(토) — 품질 검사와 ABS
 - [x] 검사 9개와 `ops.dq_result` 기록
 - [x] 기준 변경 감지 시연 테스트
-- [ ] ABS 재판정, 8장의 기준값과 대조
+- [x] ABS 재판정, 8장의 기준값과 대조
 - [ ] Airflow DAG: 수집 → 적재 → 표준화 → 검사 → 공개. 각 태스크는 CLI 호출
 - [ ] 인덱스 전후 `EXPLAIN (ANALYZE, BUFFERS)` 기록
 
