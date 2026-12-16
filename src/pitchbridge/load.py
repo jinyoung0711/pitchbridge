@@ -1,5 +1,6 @@
 """수집 이력을 기록하고 벤더별 테이블(stg)과 표준 테이블(core)에 적재한다."""
 
+import logging
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 
@@ -8,6 +9,7 @@ import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
 
+from pitchbridge.extract.statsapi import StatsApiClient
 from pitchbridge.standardize import (
     batter_height_cm,
     plate_location,
@@ -15,6 +17,8 @@ from pitchbridge.standardize import (
     standardize_statcast,
     standardize_trackman,
 )
+
+log = logging.getLogger(__name__)
 
 STATCAST_KEY = ("game_pk", "at_bat_number", "pitch_number")
 # CSV와 stg.statcast_pitch에서 이름이 같은 컬럼
@@ -261,3 +265,51 @@ def upsert_players(
     return dict(
         conn.execute("SELECT source_player_id, player_id FROM core.dim_player WHERE source = %s", (source,)).fetchall()
     )
+
+
+def fill_players(conn: psycopg.Connection, client: StatsApiClient) -> int:
+    """이름이 없는 Statcast 선수만 Stats API로 채우고, 채운 선수 수를 돌려준다."""
+    ids = conn.execute(
+        "SELECT source_player_id FROM core.dim_player WHERE source = 'statcast' AND full_name IS NULL ORDER BY 1"
+    ).fetchall()
+    people = client.people(player_id for (player_id,) in ids)
+    with conn.transaction(), conn.cursor() as cur:
+        # 던지는 손은 실제 투구에서 확인한 값을 우선한다.
+        cur.executemany(
+            """
+            UPDATE core.dim_player SET full_name = %s, throws = COALESCE(throws, %s), bats = %s
+            WHERE source = 'statcast' AND source_player_id = %s
+            """,
+            [(*person, player_id) for player_id, person in people.items()],
+        )
+    if len(people) < len(ids):
+        log.warning("Stats API에서 찾지 못한 선수: %d명", len(ids) - len(people))
+    return len(people)
+
+
+def fill_venues(conn: psycopg.Connection, client: StatsApiClient) -> int:
+    """구장이 없는 Statcast 경기만 Stats API로 채우고, 채운 경기 수를 돌려준다. 한 달에 한 번씩 요청한다."""
+    missing = """
+        FROM core.dim_game WHERE source = 'statcast' AND venue_name IS NULL
+    """
+    total = conn.execute(f"SELECT count(*) {missing}").fetchone()[0]
+    periods = conn.execute(
+        f"""
+        SELECT competition, min(game_date), max(game_date) {missing}
+        GROUP BY competition, date_trunc('month', game_date) ORDER BY 2
+        """
+    ).fetchall()
+    filled = 0
+    for competition, start, end in periods:
+        venues = client.venues(competition, start, end)
+        filled += conn.execute(
+            """
+            UPDATE core.dim_game g SET venue_name = v.name
+            FROM unnest(%s::text[], %s::text[]) AS v (source_game_id, name)
+            WHERE g.source = 'statcast' AND g.source_game_id = v.source_game_id AND g.venue_name IS NULL
+            """,
+            (list(venues), list(venues.values())),
+        ).rowcount
+    if filled < total:
+        log.warning("Stats API에서 구장을 찾지 못한 경기: %d개", total - filled)
+    return filled

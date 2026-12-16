@@ -4,6 +4,7 @@ python -m pitchbridge.cli run --source statcast --date 2026-09-02
 python -m pitchbridge.cli run --source statcast --date 2026-09-01 --end-date 2026-09-30
 python -m pitchbridge.cli run --source wbc --pitcher 808971
 python -m pitchbridge.cli run --source trackman --file data/raw/trackman/Track_Combo.csv
+python -m pitchbridge.cli enrich
 """
 
 import argparse
@@ -19,7 +20,16 @@ import psycopg
 from pitchbridge.db import connect, load_env_file
 from pitchbridge.extract import savant, trackman
 from pitchbridge.extract.savant import SavantClient
-from pitchbridge.load import load_core, register_batch, set_batch_status, stage_statcast, stage_trackman
+from pitchbridge.extract.statsapi import StatsApiClient
+from pitchbridge.load import (
+    fill_players,
+    fill_venues,
+    load_core,
+    register_batch,
+    set_batch_status,
+    stage_statcast,
+    stage_trackman,
+)
 
 log = logging.getLogger(__name__)
 
@@ -83,13 +93,17 @@ def run_days(conn: psycopg.Connection, client: SavantClient, start: date, end: d
 
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="pitchbridge")
-    run = parser.add_subparsers(dest="command", required=True).add_parser("run", help="수집하고 적재한다")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("enrich", help="비어 있는 선수 이름과 구장을 MLB Stats API로 채운다")
+    run = commands.add_parser("run", help="수집하고 적재한다")
     run.add_argument("--source", required=True, choices=["statcast", "wbc", "trackman"])
     run.add_argument("--date", type=date.fromisoformat, help="statcast: 경기 날짜 (YYYY-MM-DD)")
     run.add_argument("--end-date", type=date.fromisoformat, help="statcast: 기간의 마지막 날짜. 없으면 하루만 실행")
     run.add_argument("--pitcher", type=int, help="wbc: 투수 ID")
     run.add_argument("--file", type=Path, help="trackman: 내려받은 Track_Combo.csv")
     args = parser.parse_args(argv)
+    if args.command == "enrich":
+        return args
     given = {name for name in ("date", "end_date", "pitcher", "file") if getattr(args, name) is not None}
     required, allowed = {
         "statcast": ({"date"}, {"date", "end_date"}),
@@ -110,6 +124,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     load_env_file()
+    if args.command == "enrich":
+        with connect() as conn:
+            stats = StatsApiClient()
+            log.info("채움: 선수 %d명, 구장 %d경기", fill_players(conn, stats), fill_venues(conn, stats))
+        return
+
     client = SavantClient(RAW_DIR)
     failed = []
     with connect() as conn:

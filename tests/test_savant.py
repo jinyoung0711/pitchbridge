@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from pitchbridge.extract import savant
+from pitchbridge.extract import polite_client
 from pitchbridge.extract.savant import WBC_PITCHERS, SavantClient, daily_url, read_rows, wbc_url
 
 DAY = date(2026, 9, 2)
@@ -43,9 +43,9 @@ def server(monkeypatch):
             self.now += seconds
 
     fake = Server()
-    monkeypatch.setattr(savant.urllib.request, "urlopen", fake.urlopen)
-    monkeypatch.setattr(savant.time, "sleep", fake.sleep)
-    monkeypatch.setattr(savant.time, "monotonic", lambda: fake.now)
+    monkeypatch.setattr(polite_client.urllib.request, "urlopen", fake.urlopen)
+    monkeypatch.setattr(polite_client.time, "sleep", fake.sleep)
+    monkeypatch.setattr(polite_client.time, "monotonic", lambda: fake.now)
     return fake
 
 
