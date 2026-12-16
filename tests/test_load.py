@@ -8,7 +8,7 @@ from datetime import date
 import psycopg
 import pytest
 
-from pitchbridge.cli import load_statcast_file, parse_args
+from pitchbridge.cli import load_statcast_file, parse_args, run_days
 from pitchbridge.load import STATCAST_COLUMNS
 
 KEY = "mlb/2026-09-02"
@@ -83,6 +83,33 @@ def test_failure_keeps_old_rows_and_records_failed(conn, load, bad_rows):
     assert batches(conn) == [(1, 1, "STAGED"), (2, 2, "FAILED")]
 
 
+def test_run_days_continues_after_failure(conn, tmp_path):
+    """둘째 날만 실패하는 수집기로 첫날과 셋째 날이 적재되는지 본다."""
+
+    class FakeClient:
+        def download_day(self, day):
+            if day == date(2026, 9, 2):
+                raise TimeoutError
+            path = tmp_path / f"{day}.csv.gz"
+            row = pitch(1, game_pk=str(day.day), game_date=str(day))
+            path.write_bytes(gzip.compress(",".join(row).encode() + b"\n" + ",".join(row.values()).encode()))
+            return path
+
+    assert run_days(conn, FakeClient(), date(2026, 9, 1), date(2026, 9, 3)) == [date(2026, 9, 2)]
+    days = conn.execute("SELECT game_date FROM stg.statcast_pitch ORDER BY 1").fetchall()
+    assert days == [(date(2026, 9, 1),), (date(2026, 9, 3),)]
+
+
+def test_day_without_games_is_loaded_as_zero_rows(conn, load):
+    assert load([]) == 0
+    assert batches(conn) == [(1, 0, "STAGED")]
+
+
+def test_end_date_defaults_to_one_day():
+    args = parse_args(["run", "--source", "statcast", "--date", "2026-09-02"])
+    assert args.end_date == args.date == date(2026, 9, 2)
+
+
 @pytest.mark.parametrize(
     "argv",
     [
@@ -90,6 +117,8 @@ def test_failure_keeps_old_rows_and_records_failed(conn, load, bad_rows):
         ["run", "--source", "wbc"],
         ["run", "--source", "wbc", "--pitcher", "1", "--date", "2026-09-02"],
         ["run", "--source", "statcast", "--date", "2026-13-01"],
+        ["run", "--source", "statcast", "--date", "2026-09-02", "--end-date", "2026-09-01"],
+        ["run", "--source", "wbc", "--pitcher", "1", "--end-date", "2026-09-02"],
     ],
 )
 def test_wrong_arguments_are_rejected(argv):
