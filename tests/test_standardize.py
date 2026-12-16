@@ -1,6 +1,16 @@
-import pytest
+from datetime import date
 
-from pitchbridge.standardize import standardize_hand, standardize_statcast, standardize_trackman
+import numpy as np
+import pytest
+from test_trajectory import CASES
+
+from pitchbridge.standardize import (
+    batter_height_cm,
+    plate_location,
+    standardize_hand,
+    standardize_statcast,
+    standardize_trackman,
+)
 
 STATCAST = {
     "game_pk": 776135,
@@ -115,3 +125,45 @@ def test_missing_tracking_values_stay_null():
 @pytest.mark.parametrize("value,expected", [("R", "R"), ("Left", "L"), ("Undefined", None), (None, None)])
 def test_standardize_hand(value, expected):
     assert standardize_hand(value) == expected
+
+
+def locate(cases):
+    trajectory = np.array([[*p, *v, *a] for _, _, p, v, a, _ in cases], dtype=float).T
+    planes = np.array([plane for _, plane, *_ in cases])
+    vendor_z = np.array([expected[1] for *_, expected in cases])
+    return plate_location(trajectory, planes, vendor_z)
+
+
+def test_plate_location_uses_each_pitch_own_plane():
+    """앞면으로 잰 투구와 중간면으로 잰 투구가 섞여 있어도 오차가 작아야 한다."""
+    result = locate(CASES)
+    assert (result["plate_residual_cm"] < 0.02 * 30.48).all()
+    # 공은 떨어지면서 들어오므로 앞면, 중간면, 끝면 순서로 낮아진다.
+    assert (result["plate_z_front_cm"] > result["plate_z_mid_cm"]).all()
+    assert (result["plate_z_mid_cm"] > result["plate_z_back_cm"]).all()
+
+
+def test_plate_location_keeps_side_sign_of_trajectory():
+    """TrackMan의 x0는 이미 포수 시점이라 부호를 바꾸지 않는다."""
+    slider = next(case for case in CASES if case[0] == "trackman SL")
+    assert locate([slider])["plate_x_front_cm"][0] == pytest.approx(0.77511 * 30.48, abs=0.02 * 30.48)
+
+
+def test_plate_location_is_nan_without_tracking():
+    result = plate_location([np.array([np.nan])] * 9, np.array([17 / 12]), np.array([np.nan]))
+    assert all(np.isnan(values).all() for values in result.values())
+
+
+@pytest.mark.parametrize(
+    "sz_top,sz_bot,day,expected",
+    [
+        (3.21, 1.62, date(2026, 3, 8), 182.88),
+        (3.21, 1.62, date(2025, 12, 31), None),  # 값이 맞아도 2025년까지는 사람이 정한 존이다
+        (3.21, 1.70, date(2026, 3, 8), None),
+        (None, 1.62, date(2026, 3, 8), None),
+    ],
+    ids=["ok", "before_2026", "inconsistent", "missing"],
+)
+def test_batter_height(sz_top, sz_bot, day, expected):
+    height = batter_height_cm(sz_top, sz_bot, day, top_pct=0.535, bottom_pct=0.27)
+    assert height == (None if expected is None else pytest.approx(expected))

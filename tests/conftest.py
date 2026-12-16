@@ -30,5 +30,5 @@ def test_db():
 @pytest.fixture
 def conn(test_db):
     with connect(test_db) as conn:
-        conn.execute("TRUNCATE ops.ingest_batch RESTART IDENTITY CASCADE")
+        conn.execute("TRUNCATE ops.ingest_batch, core.dim_game, core.dim_player RESTART IDENTITY CASCADE")
         yield conn

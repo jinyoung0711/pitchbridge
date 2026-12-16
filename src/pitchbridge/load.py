@@ -1,10 +1,20 @@
-"""수집 이력을 기록하고 벤더별 테이블(stg)에 적재한다."""
+"""수집 이력을 기록하고 벤더별 테이블(stg)과 표준 테이블(core)에 적재한다."""
 
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 
+import numpy as np
 import psycopg
 from psycopg import sql
+from psycopg.rows import dict_row
+
+from pitchbridge.standardize import (
+    batter_height_cm,
+    plate_location,
+    standardize_hand,
+    standardize_statcast,
+    standardize_trackman,
+)
 
 STATCAST_KEY = ("game_pk", "at_bat_number", "pitch_number")
 # CSV와 stg.statcast_pitch에서 이름이 같은 컬럼
@@ -87,17 +97,19 @@ def set_batch_status(conn: psycopg.Connection, batch_id: int, status: str) -> No
 def merge_rows(
     conn: psycopg.Connection, table: str, key: Sequence[str], columns: Sequence[str], rows: Iterable[Sequence]
 ) -> int:
-    """stg 테이블에 적재한 행 수를 돌려준다. 키가 같은 행은 새 값으로 바꾼다.
+    """테이블에 적재한 행 수를 돌려준다. 키가 같은 행은 새 값으로 바꾼다.
 
     COPY는 빠르지만 ON CONFLICT를 쓸 수 없어, 임시 테이블을 거쳐 합친다.
     """
-    target = sql.Identifier("stg", table)
+    target = sql.Identifier(*table.split("."))
     names = sql.SQL(", ").join(map(sql.Identifier, columns))
     updates = sql.SQL(", ").join(
         sql.SQL("{0} = EXCLUDED.{0}").format(sql.Identifier(c)) for c in columns if c not in key
     )
     with conn.transaction(), conn.cursor() as cur:
-        cur.execute(sql.SQL("CREATE TEMP TABLE incoming (LIKE {}) ON COMMIT DROP").format(target))
+        cur.execute(
+            sql.SQL("CREATE TEMP TABLE incoming ON COMMIT DROP AS SELECT {} FROM {} WITH NO DATA").format(names, target)
+        )
         with cur.copy(sql.SQL("COPY incoming ({}) FROM STDIN").format(names)) as copy:
             for row in rows:
                 copy.write_row(row)
@@ -113,7 +125,7 @@ def stage_statcast(conn: psycopg.Connection, batch_id: int, competition: str, ro
     """빈 문자열은 NULL로 바꿔 stg.statcast_pitch에 적재한다."""
     return merge_rows(
         conn,
-        "statcast_pitch",
+        "stg.statcast_pitch",
         STATCAST_KEY,
         ("batch_id", "competition", *STATCAST_COLUMNS),
         ((batch_id, competition, *(row[c] or None for c in STATCAST_COLUMNS)) for row in rows),
@@ -128,4 +140,124 @@ def stage_trackman(conn: psycopg.Connection, batch_id: int, rows: Sequence[dict[
         row = row | {"Date": datetime.strptime(row["Date"], "%m/%d/%Y").date()}
         return (batch_id, *(row[c] or None for c in TRACKMAN_COLUMNS.values()))
 
-    return merge_rows(conn, "trackman_pitch", TRACKMAN_KEY, ("batch_id", *TRACKMAN_COLUMNS), map(values, rows))
+    return merge_rows(conn, "stg.trackman_pitch", TRACKMAN_KEY, ("batch_id", *TRACKMAN_COLUMNS), map(values, rows))
+
+
+# 투구 날짜에 맞는 측정 기준을 함께 읽는다.
+STATCAST_BATCH_QUERY = """
+SELECT s.*, spec.plate_plane_y_ft, spec.side_sign
+FROM stg.statcast_pitch s
+LEFT JOIN core.source_spec spec
+  ON spec.source = 'statcast' AND s.game_date >= spec.valid_from AND s.game_date < spec.valid_to
+WHERE s.batch_id = %s
+"""
+# TrackMan 공개 파일의 날짜는 익명화되어 있어 쓸 수 없다. 현재 기준을 쓴다.
+TRACKMAN_BATCH_QUERY = """
+SELECT t.*, spec.plate_plane_y_ft, spec.side_sign
+FROM stg.trackman_pitch t
+LEFT JOIN core.source_spec spec ON spec.source = 'trackman' AND spec.valid_to = 'infinity'
+WHERE t.batch_id = %s
+"""
+STATCAST_TRAJECTORY = ("release_pos_x", "release_pos_y", "release_pos_z", "vx0", "vy0", "vz0", "ax", "ay", "az")
+TRACKMAN_TRAJECTORY = ("x0", "y0", "z0", "vx0", "vy0", "vz0", "ax0", "ay0", "az0")
+
+
+def load_core(conn: psycopg.Connection, source: str, batch_id: int) -> int:
+    """stg의 한 배치를 표준화해 core.fact_pitch에 적재하고 행 수를 돌려준다."""
+    statcast = source == "statcast"
+    with conn.transaction():
+        pitch_types = dict(
+            conn.execute("SELECT raw_code, std_code FROM core.pitch_type_map WHERE source = %s", (source,)).fetchall()
+        )
+        with conn.cursor(row_factory=dict_row) as cur:
+            rows = cur.execute(STATCAST_BATCH_QUERY if statcast else TRACKMAN_BATCH_QUERY, (batch_id,)).fetchall()
+        if not rows:
+            return 0
+        if any(row["plate_plane_y_ft"] is None for row in rows):
+            raise ValueError(f"core.source_spec에 배치 {batch_id}의 날짜에 맞는 {source} 측정 기준이 없습니다.")
+
+        if statcast:
+            pitches = [standardize_statcast(row, pitch_types, row["side_sign"]) for row in rows]
+            games = [
+                (str(r["game_pk"]), r["competition"], r["game_date"], r["home_team"], r["away_team"]) for r in rows
+            ]
+            people = [(str(r["pitcher"]), str(r["batter"]), standardize_hand(r["p_throws"])) for r in rows]
+            trajectory_columns, vendor_z_column = STATCAST_TRAJECTORY, "plate_z"
+            top_pct, bottom_pct = conn.execute(
+                "SELECT top_pct, bottom_pct FROM core.abs_rule WHERE rule_id = 'mlb_2026'"
+            ).fetchone()
+            heights = [batter_height_cm(r["sz_top"], r["sz_bot"], r["game_date"], top_pct, bottom_pct) for r in rows]
+        else:
+            pitches = [standardize_trackman(row, pitch_types, row["side_sign"]) for row in rows]
+            games = [(str(r["game_seq"]), "COLLEGE", None, None, None) for r in rows]
+            people = [(r["pitcher_id"], r["batter_id"], standardize_hand(r["pitcher_throws"])) for r in rows]
+            trajectory_columns, vendor_z_column = TRACKMAN_TRAJECTORY, "plate_loc_height"
+            heights = [None] * len(rows)
+
+        def column(name: str) -> np.ndarray:
+            return np.array([row[name] for row in rows], dtype=float)  # None은 NaN이 된다
+
+        locations = plate_location(
+            [column(name) for name in trajectory_columns], column("plate_plane_y_ft"), column(vendor_z_column)
+        )
+        game_ids = upsert_games(conn, source, games)
+        player_ids = upsert_players(conn, source, people)
+
+        location_values = zip(*(values.tolist() for values in locations.values()), strict=True)
+        columns = (
+            *("source", "batch_id", "game_id", "pitcher_id", "batter_id"),
+            *pitches[0],
+            *locations,
+            "batter_height_cm",
+        )
+        records = (
+            (
+                *(source, batch_id, game_ids[game[0]], player_ids[pitcher], player_ids[batter]),
+                *pitch.values(),
+                *(None if np.isnan(value) else value for value in location),
+                height,
+            )
+            for game, (pitcher, batter, _), pitch, location, height in zip(
+                games, people, pitches, location_values, heights, strict=True
+            )
+        )
+        return merge_rows(conn, "core.fact_pitch", ("source", "source_pitch_key"), columns, records)
+
+
+def upsert_games(conn: psycopg.Connection, source: str, games: Iterable[tuple]) -> dict[str, int]:
+    """경기를 만들고 {벤더의 경기 ID: game_id}를 돌려준다."""
+    with conn.cursor() as cur:
+        cur.executemany(
+            """
+            INSERT INTO core.dim_game (source, source_game_id, competition, game_date, home_team, away_team)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (source, source_game_id) DO UPDATE SET
+              competition = EXCLUDED.competition, game_date = EXCLUDED.game_date,
+              home_team = EXCLUDED.home_team, away_team = EXCLUDED.away_team
+            """,
+            [(source, *game) for game in sorted(set(games), key=lambda game: game[0])],
+        )
+    return dict(
+        conn.execute("SELECT source_game_id, game_id FROM core.dim_game WHERE source = %s", (source,)).fetchall()
+    )
+
+
+def upsert_players(
+    conn: psycopg.Connection, source: str, people: Iterable[tuple[str, str, str | None]]
+) -> dict[str, int]:
+    """투수와 타자를 만들고 {벤더의 선수 ID: player_id}를 돌려준다. 모르는 값으로 아는 값을 지우지 않는다."""
+    throws: dict[str, str | None] = {}
+    for pitcher, batter, hand in people:
+        throws[pitcher] = hand or throws.get(pitcher)
+        throws.setdefault(batter, None)
+    with conn.cursor() as cur:
+        cur.executemany(
+            """
+            INSERT INTO core.dim_player AS p (source, source_player_id, throws) VALUES (%s, %s, %s)
+            ON CONFLICT (source, source_player_id) DO UPDATE SET throws = COALESCE(EXCLUDED.throws, p.throws)
+            """,
+            [(source, player, hand) for player, hand in sorted(throws.items())],
+        )
+    return dict(
+        conn.execute("SELECT source_player_id, player_id FROM core.dim_player WHERE source = %s", (source,)).fetchall()
+    )

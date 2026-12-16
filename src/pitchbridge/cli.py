@@ -19,7 +19,7 @@ import psycopg
 from pitchbridge.db import connect, load_env_file
 from pitchbridge.extract import savant, trackman
 from pitchbridge.extract.savant import SavantClient
-from pitchbridge.load import register_batch, set_batch_status, stage_statcast, stage_trackman
+from pitchbridge.load import load_core, register_batch, set_batch_status, stage_statcast, stage_trackman
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +34,10 @@ def load_raw_file(
     read: Callable[[bytes], list[dict[str, str]]],
     stage: Callable[[psycopg.Connection, int, list[dict[str, str]]], int],
 ) -> int:
-    """보관한 원본 하나를 stg에 적재한다. 실패해도 수집 이력은 FAILED로 남는다."""
+    """보관한 원본 하나를 stg와 core에 적재한다. 실패해도 수집 이력은 FAILED로 남는다.
+
+    core는 별도 트랜잭션이라, 표준화에 실패하면 core만 되돌리고 stg는 원인을 찾을 수 있게 남긴다.
+    """
     body = gzip.decompress(path.read_bytes())
     rows = read(body)
     # 압축 방식과 상관없이 내용이 같으면 같은 배치가 되도록 압축을 푼 내용으로 계산한다.
@@ -44,6 +47,9 @@ def load_raw_file(
         with conn.transaction():
             staged = stage(conn, batch_id, rows)
             set_batch_status(conn, batch_id, "STAGED")
+        with conn.transaction():
+            load_core(conn, source, batch_id)
+            set_batch_status(conn, batch_id, "LOADED")
     except Exception:
         set_batch_status(conn, batch_id, "FAILED")
         raise

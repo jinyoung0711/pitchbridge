@@ -1,4 +1,4 @@
-"""stg 적재 테스트. 실제 파일 대신 필요한 값만 넣은 투구를 쓴다."""
+"""stg와 실행 명령 테스트. 실제 파일 대신 필요한 값만 넣은 투구를 쓴다."""
 
 import csv
 import gzip
@@ -51,7 +51,7 @@ def test_loads_values_and_empty_string_becomes_null(conn, load):
         "SELECT game_date, competition, pitch_type, release_speed FROM stg.statcast_pitch ORDER BY pitch_number"
     ).fetchall()
     assert rows == [(date(2026, 9, 2), "WBC", None, 95.5), (date(2026, 9, 2), "WBC", "FF", 95.5)]
-    assert batches(conn) == [(1, 2, "STAGED")]
+    assert batches(conn) == [(1, 2, "LOADED")]
 
 
 def test_loading_twice_changes_nothing(conn, load):
@@ -80,7 +80,7 @@ def test_failure_keeps_old_rows_and_records_failed(conn, load, bad_rows):
     with pytest.raises(psycopg.Error):
         load(bad_rows)
     assert pitches(conn) == before
-    assert batches(conn) == [(1, 1, "STAGED"), (2, 2, "FAILED")]
+    assert batches(conn) == [(1, 1, "LOADED"), (2, 2, "FAILED")]
 
 
 def test_run_days_continues_after_failure(conn, tmp_path):
@@ -102,7 +102,7 @@ def test_run_days_continues_after_failure(conn, tmp_path):
 
 def test_day_without_games_is_loaded_as_zero_rows(conn, load):
     assert load([]) == 0
-    assert batches(conn) == [(1, 0, "STAGED")]
+    assert batches(conn) == [(1, 0, "LOADED")]
 
 
 def test_trackman_games_are_split_and_reload_changes_nothing(conn, tmp_path):
@@ -112,7 +112,10 @@ def test_trackman_games_are_split_and_reload_changes_nothing(conn, tmp_path):
     writer = csv.DictWriter(text, columns, restval="")
     writer.writeheader()
     for number in (1, 2, 1, 2):
-        writer.writerow({"PitchNo": number, "Date": "11/9/2022", "PitcherThrows": "Undefined", "RelSpeed": "80.5"})
+        writer.writerow(
+            {"PitchNo": number, "Date": "11/9/2022", "PitcherId": "10", "BatterId": "20"}
+            | {"PitcherThrows": "Undefined", "RelSpeed": "80.5"}
+        )
     path = tmp_path / "track_combo_v3.csv.gz"
     path.write_bytes(gzip.compress(text.getvalue().encode()))
 
@@ -125,7 +128,7 @@ def test_trackman_games_are_split_and_reload_changes_nothing(conn, tmp_path):
         ).fetchall()
         assert rows == expected
     assert conn.execute("SELECT source, row_count, status FROM ops.ingest_batch").fetchall() == [
-        ("trackman", 4, "STAGED")
+        ("trackman", 4, "LOADED")
     ]
 
 
