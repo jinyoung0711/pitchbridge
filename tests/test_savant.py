@@ -10,11 +10,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from pitchbridge.extract import savant
-from pitchbridge.extract.savant import SavantClient, daily_url, read_rows
+from pitchbridge.extract.savant import WBC_PITCHERS, SavantClient, daily_url, read_rows, wbc_url
 
 DAY = date(2026, 9, 2)
-HEADER = '﻿"game_pk","at_bat_number","pitch_number","game_date","des"\n'
-CSV = (HEADER + '"1","1","1","2026-09-02","줄바꿈이\n있는 설명"\n"1","1","2","2026-09-02",""').encode()
+HEADER = '\ufeff"game_pk","at_bat_number","pitch_number","game_date","pitcher","des"\n'
+CSV = (HEADER + '"1","1","1","2026-09-02","7","줄바꿈이\n있는 설명"\n"1","1","2","2026-09-02","7",""').encode()
+WBC_CSV = CSV.replace(b"2026-09-02", b"2026-03-08")
 
 
 def http_error(code):
@@ -118,6 +119,41 @@ def test_wrong_response_is_not_saved(server, tmp_path, body):
     server.responses = [body]
     with pytest.raises(ValueError):
         SavantClient(tmp_path).download_day(DAY)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_wbc_url_has_wbc_flag_and_pitcher():
+    query = parse_qs(urlsplit(wbc_url(808971)).query)
+    assert query["wbc"] == ["true"]
+    assert query["pitchers_lookup[]"] == ["808971"]
+    assert query["hfGT"] == ["F|D|L|W|"]
+
+
+def test_wbc_pitchers_in_plan():
+    assert len(WBC_PITCHERS) == 14
+    assert WBC_PITCHERS[808971] == "곽빈"
+
+
+def test_download_wbc_pitcher_saves_original_bytes(server, tmp_path):
+    server.responses = [WBC_CSV]
+    path = SavantClient(tmp_path).download_wbc_pitcher(7)
+    assert path == tmp_path / "statcast" / "wbc" / "7.csv.gz"
+    assert gzip.decompress(path.read_bytes()) == WBC_CSV
+
+
+@pytest.mark.parametrize(
+    "body,message",
+    [
+        (CSV, "WBC 기간"),
+        (WBC_CSV.replace(b'"7"', b'"8"'), "다른 투수"),
+        (HEADER.encode(), "0건"),
+    ],
+    ids=["other_game", "other_pitcher", "empty"],
+)
+def test_wrong_wbc_response_is_not_saved(server, tmp_path, body, message):
+    server.responses = [body]
+    with pytest.raises(ValueError, match=message):
+        SavantClient(tmp_path).download_wbc_pitcher(7)
     assert list(tmp_path.iterdir()) == []
 
 

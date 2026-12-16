@@ -551,7 +551,7 @@ INSERT INTO core.pitch_type_map (source, raw_code, std_code) VALUES
 - [x] Python 3.12 고정(`.python-version`, `pyproject.toml`, Docker 이미지), `uv`로 로컬 환경 구성
 - [x] `trajectory.py`와 테스트 12개 통과 (**가장 먼저**)
 - [x] Savant 수집 클라이언트: 하루 단위 요청, 재시도 3회, 요청 간 3초 대기, csv.gz 저장
-- [ ] WBC 투수 수집, TrackMan 파일 등록
+- [x] WBC 투수 수집, TrackMan 파일 등록
 - [ ] 2025-09-03과 2026-09-02를 `stg`에 적재
 - [ ] 자기 전에 두 달치 수집 실행 (하루 약 14초, 전체 약 15분 예상)
 
