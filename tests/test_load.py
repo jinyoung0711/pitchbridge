@@ -1,0 +1,97 @@
+"""stg 적재 테스트. 실제 파일 대신 필요한 값만 넣은 투구를 쓴다."""
+
+import csv
+import gzip
+import io
+from datetime import date
+
+import psycopg
+import pytest
+
+from pitchbridge.cli import load_statcast_file, parse_args
+from pitchbridge.load import STATCAST_COLUMNS
+
+KEY = "mlb/2026-09-02"
+
+
+def pitch(number, **values):
+    row = dict.fromkeys(STATCAST_COLUMNS, "")
+    row |= {"game_pk": "1", "at_bat_number": "1", "pitch_number": str(number)}
+    row |= {"game_date": "2026-09-02", "pitcher": "7", "batter": "8", "release_speed": "95.5"}
+    return row | values
+
+
+@pytest.fixture
+def load(conn, tmp_path):
+    """투구 목록을 원본 파일로 만들어 적재한다."""
+
+    def _load(rows, competition="MLB"):
+        text = io.StringIO()
+        writer = csv.DictWriter(text, STATCAST_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+        path = tmp_path / "day.csv.gz"
+        path.write_bytes(gzip.compress(text.getvalue().encode("utf-8-sig")))
+        return load_statcast_file(conn, path, KEY, competition)
+
+    return _load
+
+
+def pitches(conn):
+    return conn.execute("SELECT * FROM stg.statcast_pitch ORDER BY pitch_number").fetchall()
+
+
+def batches(conn):
+    return conn.execute("SELECT batch_id, row_count, status FROM ops.ingest_batch ORDER BY batch_id").fetchall()
+
+
+def test_loads_values_and_empty_string_becomes_null(conn, load):
+    assert load([pitch(1, pitch_type=""), pitch(2, pitch_type="FF")], "WBC") == 2
+    rows = conn.execute(
+        "SELECT game_date, competition, pitch_type, release_speed FROM stg.statcast_pitch ORDER BY pitch_number"
+    ).fetchall()
+    assert rows == [(date(2026, 9, 2), "WBC", None, 95.5), (date(2026, 9, 2), "WBC", "FF", 95.5)]
+    assert batches(conn) == [(1, 2, "STAGED")]
+
+
+def test_loading_twice_changes_nothing(conn, load):
+    load([pitch(1), pitch(2)])
+    before = pitches(conn), batches(conn)
+    load([pitch(1), pitch(2)])
+    assert (pitches(conn), batches(conn)) == before
+
+
+def test_corrected_value_replaces_old_value(conn, load):
+    load([pitch(1), pitch(2)])
+    load([pitch(1, release_speed="90.5"), pitch(2)])
+    speeds = conn.execute("SELECT release_speed, batch_id FROM stg.statcast_pitch ORDER BY pitch_number").fetchall()
+    assert speeds == [(90.5, 2), (95.5, 2)]
+    assert len(batches(conn)) == 2  # 내용이 달라졌으므로 수집 이력은 새로 남는다
+
+
+@pytest.mark.parametrize(
+    "bad_rows",
+    [[pitch(1), pitch(2, release_speed="fast")], [pitch(1), pitch(1)]],
+    ids=["wrong_type", "duplicate_key"],
+)
+def test_failure_keeps_old_rows_and_records_failed(conn, load, bad_rows):
+    load([pitch(1)])
+    before = pitches(conn)
+    with pytest.raises(psycopg.Error):
+        load(bad_rows)
+    assert pitches(conn) == before
+    assert batches(conn) == [(1, 1, "STAGED"), (2, 2, "FAILED")]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["run", "--source", "statcast"],
+        ["run", "--source", "wbc"],
+        ["run", "--source", "wbc", "--pitcher", "1", "--date", "2026-09-02"],
+        ["run", "--source", "statcast", "--date", "2026-13-01"],
+    ],
+)
+def test_wrong_arguments_are_rejected(argv):
+    with pytest.raises(SystemExit):
+        parse_args(argv)
