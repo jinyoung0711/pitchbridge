@@ -8,8 +8,8 @@ from datetime import date
 import psycopg
 import pytest
 
-from pitchbridge.cli import load_statcast_file, parse_args, run_days
-from pitchbridge.load import STATCAST_COLUMNS
+from pitchbridge.cli import load_statcast_file, load_trackman_file, parse_args, run_days
+from pitchbridge.load import STATCAST_COLUMNS, TRACKMAN_COLUMNS
 
 KEY = "mlb/2026-09-02"
 
@@ -105,6 +105,30 @@ def test_day_without_games_is_loaded_as_zero_rows(conn, load):
     assert batches(conn) == [(1, 0, "STAGED")]
 
 
+def test_trackman_games_are_split_and_reload_changes_nothing(conn, tmp_path):
+    """같은 날 두 경기라 날짜와 투구 번호가 겹치는 파일."""
+    columns = [name for name in TRACKMAN_COLUMNS.values() if name != "game_seq"]
+    text = io.StringIO()
+    writer = csv.DictWriter(text, columns, restval="")
+    writer.writeheader()
+    for number in (1, 2, 1, 2):
+        writer.writerow({"PitchNo": number, "Date": "11/9/2022", "PitcherThrows": "Undefined", "RelSpeed": "80.5"})
+    path = tmp_path / "track_combo_v3.csv.gz"
+    path.write_bytes(gzip.compress(text.getvalue().encode()))
+
+    expected = [(game, no, date(2022, 11, 9), "Undefined", 80.5, None) for game in (1, 2) for no in (1, 2)]
+    for _ in range(2):
+        assert load_trackman_file(conn, path) == 4
+        rows = conn.execute(
+            "SELECT game_seq, pitch_no, anonymized_date, pitcher_throws, rel_speed, spin_rate "
+            "FROM stg.trackman_pitch ORDER BY 1, 2"
+        ).fetchall()
+        assert rows == expected
+    assert conn.execute("SELECT source, row_count, status FROM ops.ingest_batch").fetchall() == [
+        ("trackman", 4, "STAGED")
+    ]
+
+
 def test_end_date_defaults_to_one_day():
     args = parse_args(["run", "--source", "statcast", "--date", "2026-09-02"])
     assert args.end_date == args.date == date(2026, 9, 2)
@@ -119,6 +143,8 @@ def test_end_date_defaults_to_one_day():
         ["run", "--source", "statcast", "--date", "2026-13-01"],
         ["run", "--source", "statcast", "--date", "2026-09-02", "--end-date", "2026-09-01"],
         ["run", "--source", "wbc", "--pitcher", "1", "--end-date", "2026-09-02"],
+        ["run", "--source", "trackman"],
+        ["run", "--source", "trackman", "--file", "a.csv", "--date", "2026-09-02"],
     ],
 )
 def test_wrong_arguments_are_rejected(argv):

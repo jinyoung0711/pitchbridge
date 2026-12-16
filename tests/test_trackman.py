@@ -34,3 +34,17 @@ def test_modified_file_is_rejected(source, tmp_path):
     with pytest.raises(ValueError, match="Track_Combo.csv와 다릅니다"):
         trackman.register_track_combo(source, tmp_path / "raw")
     assert not (tmp_path / "raw").exists()
+
+
+@pytest.mark.parametrize(
+    "pitch_numbers,expected",
+    [
+        ([], []),
+        ([1, 2, 3], [1, 1, 1]),
+        ([1, 2, 1, 2, 3], [1, 1, 2, 2, 2]),
+        ([1, 2, 4, 1], [1, 1, 1, 2]),  # 번호가 건너뛰어도 같은 경기
+        ([1, 1], [1, 1]),  # 번호가 반복되면 나누지 않는다. 기본 키 중복으로 적재가 실패해 드러난다
+    ],
+)
+def test_assign_game_seq(pitch_numbers, expected):
+    assert trackman.assign_game_seq(pitch_numbers) == expected

@@ -1,10 +1,13 @@
-"""TrackMan V3 공개 파일을 원본으로 등록한다.
+"""TrackMan V3 공개 파일을 원본으로 등록하고 읽는다.
 
 파일은 https://data.mendeley.com/datasets/xfnz6mkdzm/3 에서 직접 받는다 (CC BY 4.0).
 """
 
+import csv
 import hashlib
+import io
 import logging
+from collections.abc import Iterable
 from pathlib import Path
 
 from pitchbridge.extract.raw_file import save_gzip
@@ -28,3 +31,25 @@ def register_track_combo(source: Path, raw_dir: Path) -> Path:
     save_gzip(path, body)
     log.info("저장: %s", path)
     return path
+
+
+def assign_game_seq(pitch_numbers: Iterable[int]) -> list[int]:
+    """파일 순서대로 읽으며 투구 번호가 줄어드는 지점마다 다음 경기로 본다. 첫 경기는 1.
+
+    공개 파일에는 경기 ID가 없다. 하루에 두 경기가 있거나 날짜가 잘못된 행이 있어 날짜로는 나눌 수 없다.
+    """
+    game_seqs = []
+    game_seq, previous = 1, 0
+    for number in pitch_numbers:
+        if number < previous:
+            game_seq += 1
+        game_seqs.append(game_seq)
+        previous = number
+    return game_seqs
+
+
+def read_rows(body: bytes) -> list[dict[str, str]]:
+    """CSV 본문을 읽고 경기 번호(game_seq)를 붙인다."""
+    rows = list(csv.DictReader(io.StringIO(body.decode("utf-8"), newline="")))
+    game_seqs = assign_game_seq(int(row["PitchNo"]) for row in rows)
+    return [row | {"game_seq": str(game_seq)} for row, game_seq in zip(rows, game_seqs, strict=True)]

@@ -559,7 +559,7 @@ INSERT INTO core.pitch_type_map (source, raw_code, std_code) VALUES
 
 ### 2일차 12/18(금) — 표준화
 - [x] 단위, 부호, 구종, 투구 결과 변환
-- [ ] TrackMan 경기 나누기 (21경기, 중복 0건)
+- [x] TrackMan 경기 나누기 (21경기, 중복 0건)
 - [ ] 세 면의 공 위치 계산 후 `core.fact_pitch` 적재
 - [ ] Stats API로 선수 이름과 구장 채우기
 - [ ] `docs/column_mapping.md`
