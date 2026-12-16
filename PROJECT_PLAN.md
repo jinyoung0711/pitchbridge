@@ -562,7 +562,7 @@ INSERT INTO core.pitch_type_map (source, raw_code, std_code) VALUES
 - [x] TrackMan 경기 나누기 (21경기, 중복 0건)
 - [x] 세 면의 공 위치 계산 후 `core.fact_pitch` 적재
 - [x] Stats API로 선수 이름과 구장 채우기
-- [ ] `docs/column_mapping.md`
+- [x] `docs/column_mapping.md`
 
 **완료 기준:** 두 벤더의 우완 포심 평균을 쿼리 하나로 비교할 수 있고, 좌우 부호가 같다.
 
