@@ -1,0 +1,9 @@
+# 원본 데이터와 비밀값은 커밋하지 않는다
+data/
+.env
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/

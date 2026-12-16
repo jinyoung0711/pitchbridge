@@ -1,0 +1,24 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?.env 파일이 필요합니다}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env 파일이 필요합니다}
+      POSTGRES_DB: ${POSTGRES_DB:?.env 파일이 필요합니다}
+    ports:
+      # 이 컴퓨터에서만 접속할 수 있다. 외부에는 열지 않는다.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # 빈 볼륨으로 처음 시작할 때만 파일 이름 순서대로 실행된다.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    healthcheck:
+      # 초기화용 임시 서버는 TCP를 열지 않으므로 -h로 구분한다.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:
