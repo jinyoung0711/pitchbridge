@@ -9,7 +9,7 @@ import psycopg
 import pytest
 from test_trajectory import CASES
 
-from pitchbridge.cli import load_statcast_file, load_trackman_file, parse_args, run_days
+from pitchbridge.cli import parse_args, run_days, run_steps, statcast_file, trackman_file
 from pitchbridge.load import STATCAST_COLUMNS, TRACKMAN_COLUMNS, TRACKMAN_TRAJECTORY
 from pitchbridge.quality import QualityError
 
@@ -36,7 +36,7 @@ def load(conn, tmp_path):
         writer.writerows(rows)
         path = tmp_path / "day.csv.gz"
         path.write_bytes(gzip.compress(text.getvalue().encode("utf-8-sig")))
-        return load_statcast_file(conn, path, KEY, competition, (DAY, DAY))
+        return run_steps(conn, statcast_file(path, KEY, competition, (DAY, DAY)))
 
     return _load
 
@@ -128,7 +128,7 @@ def test_trackman_games_are_split_and_reload_changes_nothing(conn, tmp_path):
 
     expected = [(game, no, date(2022, 11, 9), "Undefined", 80.5, None) for game in (1, 2) for no in (1, 2)]
     for _ in range(2):
-        assert load_trackman_file(conn, path) == 4
+        assert run_steps(conn, trackman_file(path)) == 4
         rows = conn.execute(
             "SELECT game_seq, pitch_no, anonymized_date, pitcher_throws, rel_speed, spin_rate "
             "FROM stg.trackman_pitch ORDER BY 1, 2"
@@ -154,6 +154,7 @@ def test_end_date_defaults_to_one_day():
         ["run", "--source", "statcast", "--date", "2026-09-02", "--end-date", "2026-09-01"],
         ["run", "--source", "wbc", "--pitcher", "1", "--end-date", "2026-09-02"],
         ["run", "--source", "trackman"],
+        ["run", "--source", "wbc", "--pitcher", "1", "--step", "stage"],
         ["run", "--source", "trackman", "--file", "a.csv", "--date", "2026-09-02"],
     ],
 )

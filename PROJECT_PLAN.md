@@ -570,7 +570,7 @@ INSERT INTO core.pitch_type_map (source, raw_code, std_code) VALUES
 - [x] 검사 9개와 `ops.dq_result` 기록
 - [x] 기준 변경 감지 시연 테스트
 - [x] ABS 재판정, 8장의 기준값과 대조
-- [ ] Airflow DAG: 수집 → 적재 → 표준화 → 검사 → 공개. 각 태스크는 CLI 호출
+- [x] Airflow DAG: 수집 → 적재 → 표준화 → 검사 → 공개. 각 태스크는 CLI 호출
 - [ ] 인덱스 전후 `EXPLAIN (ANALYZE, BUFFERS)` 기록
 
 **완료 기준:** 기준 변경 시나리오가 FAIL로 기록되고, ABS 값이 기준값과 같다.

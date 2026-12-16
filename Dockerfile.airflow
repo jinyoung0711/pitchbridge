@@ -1,0 +1,16 @@
+# Airflow 이미지. pitchbridge는 별도 가상환경에 설치해 Airflow의 라이브러리와 섞이지 않게 한다.
+FROM apache/airflow:slim-3.4.1-python3.12
+
+USER root
+COPY --from=ghcr.io/astral-sh/uv:0.13.16 /uv /usr/local/bin/uv
+RUN install -d -o airflow -g root /opt/pitchbridge
+USER airflow
+
+ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
+WORKDIR /opt/pitchbridge
+COPY --chown=airflow:root pyproject.toml uv.lock .python-version README.md ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY --chown=airflow:root src ./src
+RUN uv sync --frozen --no-dev --no-editable
+
+WORKDIR /opt/airflow

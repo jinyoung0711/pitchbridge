@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from pitchbridge.cli import load_statcast_file
+from pitchbridge.cli import run_steps, statcast_file
 from pitchbridge.extract.savant import WBC_PERIOD, SavantClient
 
 # 키 180cm인 타자의 존 (cm). 공 반지름 3.683cm만큼 넓혀서 판정한다.
@@ -86,9 +86,9 @@ def test_matches_plan_baseline(conn, raw_dir, day, expected):
     """PROJECT_PLAN.md 8장의 기준값. 원본이 없으면 Savant에서 받는다."""
     client = SavantClient(raw_dir)
     if day:
-        load_statcast_file(conn, client.download_day(day), f"mlb/{day}", "MLB", (day, day))
+        run_steps(conn, statcast_file(client.download_day(day), f"mlb/{day}", "MLB", (day, day)))
     else:
-        load_statcast_file(conn, client.download_wbc_pitcher(808971), "wbc/808971", "WBC", WBC_PERIOD)
+        run_steps(conn, statcast_file(client.download_wbc_pitcher(808971), "wbc/808971", "WBC", WBC_PERIOD))
     result = conn.execute(
         """
         SELECT count(*), count(*) FILTER (WHERE mlb.is_strike), count(*) FILTER (WHERE kbo.is_strike),

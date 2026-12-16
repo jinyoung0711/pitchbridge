@@ -20,5 +20,36 @@ services:
       timeout: 3s
       retries: 30
 
+  airflow:
+    # make airflow로만 켠다. 꺼져 있어도 CLI로 같은 작업을 할 수 있다.
+    profiles: [airflow]
+    build:
+      context: .
+      dockerfile: Dockerfile.airflow
+    command: standalone
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:?.env 파일이 필요합니다}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env 파일이 필요합니다}
+      POSTGRES_DB: ${POSTGRES_DB:?.env 파일이 필요합니다}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - airflow:/opt/airflow
+      - ./dags:/opt/airflow/dags:ro
+      - ./data:/opt/pitchbridge/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+
 volumes:
   pgdata:
+  airflow:

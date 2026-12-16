@@ -8,7 +8,7 @@ from datetime import date
 import pytest
 from test_load_core import facts, run, statcast_pitch, trackman_pitch
 
-from pitchbridge.cli import load_statcast_file
+from pitchbridge.cli import run_steps, statcast_file
 from pitchbridge.load import STATCAST_COLUMNS, STATCAST_KEY
 from pitchbridge.quality import QualityError, check_batch, check_raw
 
@@ -28,14 +28,14 @@ def check(conn, rows, source="statcast", raw_row_count=None):
     return {result.check_name: result for result in results}
 
 
-def load_file(conn, tmp_path, rows):
+def load_file(conn, tmp_path, rows, steps=("stage", "core")):
     text = io.StringIO()
     writer = csv.DictWriter(text, STATCAST_COLUMNS)
     writer.writeheader()
     writer.writerows(rows)
     path = tmp_path / "day.csv.gz"
     path.write_bytes(gzip.compress(text.getvalue().encode()))
-    return load_statcast_file(conn, path, f"mlb/{DAY}", "MLB", (DAY, DAY))
+    return run_steps(conn, statcast_file(path, f"mlb/{DAY}", "MLB", (DAY, DAY)), steps)
 
 
 def recorded(conn):
@@ -137,3 +137,20 @@ def test_warning_does_not_stop_loading(conn, tmp_path):
     assert load_file(conn, tmp_path, [good_pitch(1, pitch_type="UN")]) == 1
     assert recorded(conn)["unmapped_pitch_type"] == "WARN"
     assert len(facts(conn)) == 1
+
+
+def test_steps_run_separately(conn, tmp_path):
+    """Airflow처럼 단계를 나눠 실행해도 한 번에 실행한 것과 같은 배치를 이어서 쓴다."""
+    load_file(conn, tmp_path, [good_pitch(1)], steps=("stage",))
+    assert facts(conn) == []
+    assert conn.execute("SELECT batch_id, status FROM ops.ingest_batch").fetchall() == [(1, "STAGED")]
+
+    load_file(conn, tmp_path, [good_pitch(1)], steps=("core",))
+    assert len(facts(conn)) == 1
+    assert conn.execute("SELECT batch_id, status FROM ops.ingest_batch").fetchall() == [(1, "LOADED")]
+    assert len(recorded(conn)) == 9
+
+
+def test_core_without_stage_fails(conn, tmp_path):
+    with pytest.raises(QualityError, match="row_count"):
+        load_file(conn, tmp_path, [good_pitch(1)], steps=("core",))

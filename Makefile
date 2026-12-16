@@ -1,10 +1,13 @@
-.PHONY: up down test lint
+.PHONY: up airflow down test lint
 
 up:
 	docker compose up -d --wait
 
+airflow:
+	docker compose --profile airflow up -d --build --wait
+
 down:
-	docker compose down
+	docker compose --profile airflow down
 
 test:
 	uv run pytest
