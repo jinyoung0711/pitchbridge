@@ -1,0 +1,37 @@
+[project]
+name = "pitchbridge"
+version = "0.1.0"
+description = "투구 트래킹 데이터를 표준화하고 KBO ABS 존으로 재판정하는 데이터 파이프라인"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.9",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pitchbridge"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-exclude = ["*.md"]  # 문서 안의 예제 코드는 검사하지 않는다
+
+[tool.ruff.lint]
+extend-select = ["I"]  # import 정렬
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# 네트워크가 필요한 테스트는 기본 실행에서 뺀다. 실행하려면: uv run pytest -m network
+addopts = "--strict-markers -m 'not network'"
+markers = ["network: 외부 서버에 실제로 요청하는 테스트"]
