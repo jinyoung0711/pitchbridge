@@ -22,6 +22,7 @@ from pitchbridge.extract import savant, trackman
 from pitchbridge.extract.savant import SavantClient
 from pitchbridge.extract.statsapi import StatsApiClient
 from pitchbridge.load import (
+    STATCAST_KEY,
     fill_players,
     fill_venues,
     load_core,
@@ -30,6 +31,7 @@ from pitchbridge.load import (
     stage_statcast,
     stage_trackman,
 )
+from pitchbridge.quality import check_batch, check_raw, raise_on_fail, record_results
 
 log = logging.getLogger(__name__)
 
@@ -43,39 +45,52 @@ def load_raw_file(
     partition_key: str,
     read: Callable[[bytes], list[dict[str, str]]],
     stage: Callable[[psycopg.Connection, int, list[dict[str, str]]], int],
+    key: Sequence[str],
+    dates: tuple[date, date] | None,
 ) -> int:
-    """보관한 원본 하나를 stg와 core에 적재한다. 실패해도 수집 이력은 FAILED로 남는다.
+    """보관한 원본 하나를 stg와 core에 적재하고 검사한다. 실패해도 수집 이력과 검사 결과는 남는다.
 
-    core는 별도 트랜잭션이라, 표준화에 실패하면 core만 되돌리고 stg는 원인을 찾을 수 있게 남긴다.
+    core는 별도 트랜잭션이라, 표준화나 검사에 실패하면 core만 되돌리고 stg는 원인을 찾을 수 있게 남긴다.
     """
     body = gzip.decompress(path.read_bytes())
     rows = read(body)
     # 압축 방식과 상관없이 내용이 같으면 같은 배치가 되도록 압축을 푼 내용으로 계산한다.
     sha256 = hashlib.sha256(body).hexdigest()
     batch_id = register_batch(conn, source, partition_key, path.as_posix(), sha256, len(rows))
+    results = []
     try:
+        results += check_raw(rows, key, dates)
+        raise_on_fail(results)
         with conn.transaction():
             staged = stage(conn, batch_id, rows)
             set_batch_status(conn, batch_id, "STAGED")
         with conn.transaction():
             load_core(conn, source, batch_id)
+            results += check_batch(conn, source, batch_id, len(rows))
+            raise_on_fail(results)
             set_batch_status(conn, batch_id, "LOADED")
     except Exception:
         set_batch_status(conn, batch_id, "FAILED")
         raise
+    finally:
+        record_results(conn, batch_id, results)
     log.info("적재: %s, 배치 %d, %d행", partition_key, batch_id, staged)
     return staged
 
 
-def load_statcast_file(conn: psycopg.Connection, path: Path, partition_key: str, competition: str) -> int:
+def load_statcast_file(
+    conn: psycopg.Connection, path: Path, partition_key: str, competition: str, dates: tuple[date, date]
+) -> int:
     def stage(conn, batch_id, rows):
         return stage_statcast(conn, batch_id, competition, rows)
 
-    return load_raw_file(conn, path, "statcast", partition_key, savant.read_rows, stage)
+    return load_raw_file(conn, path, "statcast", partition_key, savant.read_rows, stage, STATCAST_KEY, dates)
 
 
 def load_trackman_file(conn: psycopg.Connection, path: Path) -> int:
-    return load_raw_file(conn, path, "trackman", "track_combo_v3", trackman.read_rows, stage_trackman)
+    return load_raw_file(
+        conn, path, "trackman", "track_combo_v3", trackman.read_rows, stage_trackman, ("game_seq", "PitchNo"), None
+    )
 
 
 def run_days(conn: psycopg.Connection, client: SavantClient, start: date, end: date) -> list[date]:
@@ -84,7 +99,7 @@ def run_days(conn: psycopg.Connection, client: SavantClient, start: date, end: d
     for offset in range((end - start).days + 1):
         day = start + timedelta(days=offset)
         try:
-            load_statcast_file(conn, client.download_day(day), f"mlb/{day}", "MLB")
+            load_statcast_file(conn, client.download_day(day), f"mlb/{day}", "MLB", (day, day))
         except Exception:
             log.exception("실패: %s", day)
             failed.append(day)
@@ -136,7 +151,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         if args.source == "statcast":
             failed = run_days(conn, client, args.date, args.end_date)
         elif args.source == "wbc":
-            load_statcast_file(conn, client.download_wbc_pitcher(args.pitcher), f"wbc/{args.pitcher}", "WBC")
+            path = client.download_wbc_pitcher(args.pitcher)
+            load_statcast_file(conn, path, f"wbc/{args.pitcher}", "WBC", savant.WBC_PERIOD)
         else:
             load_trackman_file(conn, trackman.register_track_combo(args.file, RAW_DIR))
     if failed:

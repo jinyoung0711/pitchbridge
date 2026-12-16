@@ -17,7 +17,7 @@ DAILY_URL = "https://baseballsavant.mlb.com/statcast_search/csv"
 REQUIRED_COLUMNS = {"game_pk", "at_bat_number", "pitch_number", "game_date", "pitcher"}
 
 WBC_URL = "https://baseballsavant.mlb.com/statcast-search-world-baseball-classic/csv"
-WBC_MONTH = "2026-03"
+WBC_PERIOD = (date(2026, 3, 1), date(2026, 3, 31))
 WBC_PITCHERS = {
     808971: "곽빈",
     823559: "김택연",
@@ -79,9 +79,10 @@ def check_day(rows: list[dict[str, str]], day: date) -> None:
 def check_wbc(rows: list[dict[str, str]], pitcher_id: int) -> None:
     if not rows:
         raise ValueError(f"투수 {pitcher_id}의 WBC 투구가 0건입니다.")
-    wrong_dates = {row["game_date"] for row in rows if not row["game_date"].startswith(f"{WBC_MONTH}-")}
+    start, end = (day.isoformat() for day in WBC_PERIOD)
+    wrong_dates = {row["game_date"] for row in rows if not start <= row["game_date"] <= end}
     if wrong_dates:
-        raise ValueError(f"WBC 기간({WBC_MONTH})이 아닌 날짜가 왔습니다: {sorted(wrong_dates)[:5]}")
+        raise ValueError(f"WBC 기간({start}~{end})이 아닌 날짜가 왔습니다: {sorted(wrong_dates)[:5]}")
     wrong_pitchers = {row["pitcher"] for row in rows} - {str(pitcher_id)}
     if wrong_pitchers:
         raise ValueError(f"투수 {pitcher_id}을 요청했는데 다른 투수가 왔습니다: {sorted(wrong_pitchers)[:5]}")

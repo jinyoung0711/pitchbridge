@@ -7,17 +7,21 @@ from datetime import date
 
 import psycopg
 import pytest
+from test_trajectory import CASES
 
 from pitchbridge.cli import load_statcast_file, load_trackman_file, parse_args, run_days
-from pitchbridge.load import STATCAST_COLUMNS, TRACKMAN_COLUMNS
+from pitchbridge.load import STATCAST_COLUMNS, TRACKMAN_COLUMNS, TRACKMAN_TRAJECTORY
+from pitchbridge.quality import QualityError
 
 KEY = "mlb/2026-09-02"
+DAY = date(2026, 9, 2)
 
 
 def pitch(number, **values):
     row = dict.fromkeys(STATCAST_COLUMNS, "")
     row |= {"game_pk": "1", "at_bat_number": "1", "pitch_number": str(number)}
     row |= {"game_date": "2026-09-02", "pitcher": "7", "batter": "8", "release_speed": "95.5"}
+    row |= {"description": "automatic_ball"}  # 궤적이 없어도 정상인 투구
     return row | values
 
 
@@ -32,7 +36,7 @@ def load(conn, tmp_path):
         writer.writerows(rows)
         path = tmp_path / "day.csv.gz"
         path.write_bytes(gzip.compress(text.getvalue().encode("utf-8-sig")))
-        return load_statcast_file(conn, path, KEY, competition)
+        return load_statcast_file(conn, path, KEY, competition, (DAY, DAY))
 
     return _load
 
@@ -77,7 +81,7 @@ def test_corrected_value_replaces_old_value(conn, load):
 def test_failure_keeps_old_rows_and_records_failed(conn, load, bad_rows):
     load([pitch(1)])
     before = pitches(conn)
-    with pytest.raises(psycopg.Error):
+    with pytest.raises((psycopg.Error, QualityError)):
         load(bad_rows)
     assert pitches(conn) == before
     assert batches(conn) == [(1, 1, "LOADED"), (2, 2, "FAILED")]
@@ -107,6 +111,8 @@ def test_day_without_games_is_loaded_as_zero_rows(conn, load):
 
 def test_trackman_games_are_split_and_reload_changes_nothing(conn, tmp_path):
     """같은 날 두 경기라 날짜와 투구 번호가 겹치는 파일."""
+    _, _, p, v, a, (_, vendor_z) = next(case for case in CASES if case[0] == "trackman SL")
+    trajectory = (*p, *v, *a)
     columns = [name for name in TRACKMAN_COLUMNS.values() if name != "game_seq"]
     text = io.StringIO()
     writer = csv.DictWriter(text, columns, restval="")
@@ -114,7 +120,8 @@ def test_trackman_games_are_split_and_reload_changes_nothing(conn, tmp_path):
     for number in (1, 2, 1, 2):
         writer.writerow(
             {"PitchNo": number, "Date": "11/9/2022", "PitcherId": "10", "BatterId": "20"}
-            | {"PitcherThrows": "Undefined", "RelSpeed": "80.5"}
+            | {"PitcherThrows": "Undefined", "RelSpeed": "80.5", "PlateLocHeight": vendor_z}
+            | dict(zip(TRACKMAN_TRAJECTORY, trajectory, strict=True))
         )
     path = tmp_path / "track_combo_v3.csv.gz"
     path.write_bytes(gzip.compress(text.getvalue().encode()))
