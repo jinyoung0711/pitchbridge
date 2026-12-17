@@ -20,6 +20,41 @@ services:
       timeout: 3s
       retries: 30
 
+  api:
+    build: .
+    image: pitchbridge
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: &db_env
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:?.env 파일이 필요합니다}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env 파일이 필요합니다}
+      POSTGRES_DB: ${POSTGRES_DB:?.env 파일이 필요합니다}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    healthcheck:
+      # DB까지 연결되는지 확인한다.
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/health', timeout=5)"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+
+  cli:
+    # 적재 명령 한 번을 실행하고 사라진다: docker compose run --rm cli python -m pitchbridge.cli run ...
+    profiles: [cli]
+    image: pitchbridge
+    user: root  # Linux에서는 연결한 data/ 폴더가 이미지의 사용자 것이 아니라서 쓸 수 없다
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *db_env
+      API_URL: http://api:8000
+    volumes:
+      - ./data:/app/data
+
   airflow:
     # make airflow로만 켠다. 꺼져 있어도 CLI로 같은 작업을 할 수 있다.
     profiles: [airflow]

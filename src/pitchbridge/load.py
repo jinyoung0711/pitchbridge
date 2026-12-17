@@ -148,12 +148,14 @@ def stage_trackman(conn: psycopg.Connection, batch_id: int, rows: Sequence[dict[
 
 
 # 투구 날짜에 맞는 측정 기준을 함께 읽는다.
+# 던진 순서대로 읽어 pitch_id도 그 순서로 매긴다. API가 pitch_id 순서로 투구를 돌려준다.
 STATCAST_BATCH_QUERY = """
 SELECT s.*, spec.plate_plane_y_ft, spec.side_sign
 FROM stg.statcast_pitch s
 LEFT JOIN core.source_spec spec
   ON spec.source = 'statcast' AND s.game_date >= spec.valid_from AND s.game_date < spec.valid_to
 WHERE s.batch_id = %s
+ORDER BY s.game_pk, s.at_bat_number, s.pitch_number
 """
 # TrackMan 공개 파일의 날짜는 익명화되어 있어 쓸 수 없다. 현재 기준을 쓴다.
 TRACKMAN_BATCH_QUERY = """
@@ -161,6 +163,7 @@ SELECT t.*, spec.plate_plane_y_ft, spec.side_sign
 FROM stg.trackman_pitch t
 LEFT JOIN core.source_spec spec ON spec.source = 'trackman' AND spec.valid_to = 'infinity'
 WHERE t.batch_id = %s
+ORDER BY t.game_seq, t.pitch_no
 """
 STATCAST_TRAJECTORY = ("release_pos_x", "release_pos_y", "release_pos_z", "vx0", "vy0", "vz0", "ax", "ay", "az")
 TRACKMAN_TRAJECTORY = ("x0", "y0", "z0", "vx0", "vy0", "vz0", "ax0", "ay0", "az0")

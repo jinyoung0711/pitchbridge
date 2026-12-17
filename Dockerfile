@@ -1,4 +1,4 @@
-# API 이미지. 실행 명령은 API를 만들 때 추가한다.
+# API 이미지. 같은 이미지로 적재 명령도 실행한다.
 FROM python:3.12-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.16 /uv /usr/local/bin/uv
@@ -15,3 +15,6 @@ RUN uv sync --frozen --no-dev --no-editable
 
 RUN useradd --system app
 USER app
+
+EXPOSE 8000
+CMD ["uvicorn", "pitchbridge.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
