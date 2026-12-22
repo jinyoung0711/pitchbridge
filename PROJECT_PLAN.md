@@ -578,9 +578,9 @@ INSERT INTO core.pitch_type_map (source, raw_code, std_code) VALUES
 ### 4일차 12/20(일) — API, 배포, 문서
 - [x] FastAPI 엔드포인트와 테스트
 - [x] EC2 한 대에 Docker Compose로 API와 PostgreSQL 배포. DB 포트는 열지 않고, 요금 알림을 설정
-- [ ] README의 `TODO`를 실측값으로 채우기
-- [ ] `docs/vendor_inquiry_en.md`: 측정면 불일치를 벤더에 문의하는 영문 1장
-- [ ] 새 폴더에 클론해서 `make up && make demo` 확인
+- [x] README의 `TODO`를 실측값으로 채우기
+- [x] `docs/vendor_inquiry_en.md`: 측정면 불일치를 벤더에 문의하는 영문 1장
+- [x] 새 폴더에 클론해서 `make up && make demo` 확인
 
 **완료 기준:** 다른 네트워크에서 API가 응답하고, README에 `TODO`가 남아 있지 않다.
 

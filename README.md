@@ -1,5 +1,3 @@
-<!-- 공개 전에 할 일: 모든 TODO를 실측값으로 바꾸고 이 주석을 지운다. -->
-
 # PitchBridge
 
 **벤더마다 기준이 다른 투구 트래킹 데이터를 하나로 표준화하고, KBO ABS 존으로 다시 판정하는 데이터 파이프라인**
@@ -38,15 +36,19 @@ Statcast와 TrackMan 데이터를 수집해 같은 단위, 좌표, 측정면으�
 |---|---:|---:|---:|---:|---:|
 | MLB 2026-09-02 (15경기) | 2,335 | 716 | 805 | 101 | 12 |
 | 곽빈, WBC 2026 | 40 | 11 | 13 | 2 | 0 |
-| MLB 2026년 9월 전체 | TODO | TODO | TODO | TODO | TODO |
+| MLB 2026년 9월 전체 (360경기) | 54,792 | 16,670 | 18,459 | 2,190 | 401 |
+
+MLB 2026년 9월 투구를 KBO 존으로 판정하면 **스트라이크가 10.7% 늘고, 치지 않은 공의 4.7%가 판정이 바뀝니다.** 존이 넓은데도 스트라이크가 볼로 바뀌는 공은, KBO가 확인하는 끝면에서 존 아래로 떨어진 공입니다.
 
 ### 3. 처리 성능
 
 | 항목 | 값 |
 |---|---|
-| 전체 적재 | TODO 구, TODO 분 |
-| 적재 방식 비교 (`COPY` / 행 단위 `INSERT`) | TODO / TODO 행/초 |
-| 투수별 조회 (인덱스 전 / 후) | TODO / TODO ms |
+| 전체 적재 (표준화와 품질 검사 포함, 다운로드 제외) | 220,777구, 53초 |
+| 적재 방식 비교 (`COPY` / 행 단위 `INSERT`) | 38,585 / 734 행/초 |
+| 투수별 조회 (인덱스 전 / 후) | 18.2 / 1.3 ms |
+
+<sub>Windows 11 PC의 Docker Desktop에서 측정. 적재 방식은 하루치 4,624행을 빈 `stg` 테이블에 5번씩 넣은 중앙값입니다. 조회 측정 방법은 [`docs/performance.md`](docs/performance.md)에 있습니다.</sub>
 
 ## 구조
 
@@ -77,7 +79,7 @@ flowchart LR
 | 속도 | km/h | mph | mph |
 | 구종 | 12개 코드 | `FF`, `KC` 등 | `Four-Seam`, `Curveball` 등 |
 
-전체 매핑은 [`docs/column_mapping.md`](docs/column_mapping.md)에 있습니다.
+전체 매핑은 [`docs/column_mapping.md`](docs/column_mapping.md)에 있습니다. 측정면 변경을 벤더에 확인하는 문의서 예시는 [`docs/vendor_inquiry_en.md`](docs/vendor_inquiry_en.md)에 있습니다.
 
 ## 실행
 
@@ -104,18 +106,21 @@ uv run python -m pitchbridge.cli run --source statcast --date 2026-09-02
 
 | 경로 | 설명 |
 |---|---|
+| `GET /health` | DB 연결 확인 |
 | `GET /pitchers/{player_id}/summary` | 구종별 투구 수, 구속, 회전수, 무브먼트 |
 | `GET /games/{game_id}/pitches` | 경기별 투구 목록 |
 | `GET /pitchers/{player_id}/abs` | 두 ABS 규정의 판정 비교 |
 | `GET /quality/results` | 품질 검사 결과 |
 
+`make demo`를 마친 새 DB에서 곽빈의 `player_id`는 10입니다.
+
 ```bash
-curl "http://localhost:8000/pitchers/1/abs?base=mlb_2026&target=kbo_2026"
+curl "http://localhost:8000/pitchers/10/abs?base=mlb_2026&target=kbo_2026"
 ```
 
 ```json
 {
-  "player_id": 1,
+  "player_id": 10,
   "full_name": "Been Gwak",
   "n": 40,
   "excluded": 2,
