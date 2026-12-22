@@ -1,6 +1,7 @@
 services:
   db:
     image: postgres:16
+    restart: unless-stopped  # 서버를 다시 켜면 자동으로 실행된다
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?.env 파일이 필요합니다}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env 파일이 필요합니다}
@@ -23,6 +24,7 @@ services:
   api:
     build: .
     image: pitchbridge
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
@@ -33,7 +35,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env 파일이 필요합니다}
       POSTGRES_DB: ${POSTGRES_DB:?.env 파일이 필요합니다}
     ports:
-      - "127.0.0.1:${API_PORT:-8000}:8000"
+      # 기본은 이 컴퓨터에서만 접속할 수 있다. 서버에서는 .env에 API_BIND=0.0.0.0을 넣는다.
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
     healthcheck:
       # DB까지 연결되는지 확인한다.
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/health', timeout=5)"]
